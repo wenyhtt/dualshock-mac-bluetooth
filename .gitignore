@@ -1,0 +1,7 @@
+# Local build outputs
+/ds4-bt
+/driver/build/
+/driver/*.log
+
+# Nested upstream repository metadata is not part of this repository.
+/third_party/**/.git/
