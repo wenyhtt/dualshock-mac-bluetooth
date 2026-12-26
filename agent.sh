@@ -24,7 +24,7 @@ spec = {
     "RunAtLoad": True,
     "KeepAlive": True,
     "ThrottleInterval": 5,
-    "ProcessType": "Background",
+    "ProcessType": "Interactive",
     "StandardOutPath": log,
     "StandardErrorPath": log,
 }

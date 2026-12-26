@@ -425,6 +425,14 @@ static int stream_audio(uint8_t route, bool stop_when_idle) {
     double next_send = uptime_seconds();
     double last_use_check = next_send;
     double idle_since = 0;
+    double last_report_started = 0;
+    double stats_started = next_send;
+    double max_send_ms = 0;
+    double max_cadence_error_ms = 0;
+    double min_queue_frames = INFINITY;
+    double max_queue_frames = 0;
+    uint64_t stats_reports = 0;
+    uint64_t stats_dropped_frames = 0;
 
     printf("Waiting for BlackHole audio; DS4 target is %s. Ctrl-C stops.\n",
            route == DS4_ROUTE_HEADPHONES ? "headphones" : "speaker");
@@ -455,20 +463,62 @@ static int stream_audio(uint8_t route, bool stop_when_idle) {
                 break;
             }
         }
+        uint64_t written = atomic_load_explicit(&capture_written,
+                                                memory_order_acquire);
+        double queued_frames = (double)written - source_at;
+        // After a scheduling pause, don't play stale audio seconds late or
+        // read samples that the producer has already overwritten in the ring.
+        if (queued_frames > 12000.0) {
+            uint64_t dropped = (uint64_t)queued_frames - 3072;
+            source_at = (double)(written - 3072);
+            stats_dropped_frames += dropped;
+        }
         size_t frame_bytes = 0;
         if (!encode_captured_packet(&encoder, &source_at, frames,
                                     &frame_bytes)) {
-            uint64_t written = atomic_load_explicit(&capture_written,
-                                                    memory_order_acquire);
+            written = atomic_load_explicit(&capture_written,
+                                           memory_order_acquire);
             if ((double)written - source_at >= CAPTURE_RING_FRAMES - 2048)
                 source_at = (double)(written - 3072);
             struct timespec delay = {.tv_sec = 0, .tv_nsec = 1000000};
             nanosleep(&delay, NULL);
             continue;
         }
+        double report_started = uptime_seconds();
+        if (last_report_started) {
+            double cadence_error_ms =
+                fabs((report_started - last_report_started) - 0.016) * 1000.0;
+            if (cadence_error_ms > max_cadence_error_ms)
+                max_cadence_error_ms = cadence_error_ms;
+        }
+        last_report_started = report_started;
         build_stream_report(report, counter, route, frames, frame_bytes);
         counter += SBC_FRAMES_PER_REPORT;
+        double send_started = uptime_seconds();
         if (!send_report(ds4, report, sizeof(report))) break;
+        double send_ms = (uptime_seconds() - send_started) * 1000.0;
+        if (send_ms > max_send_ms) max_send_ms = send_ms;
+        double queue_frames =
+            (double)atomic_load_explicit(&capture_written,
+                                         memory_order_acquire) - source_at;
+        if (queue_frames < min_queue_frames) min_queue_frames = queue_frames;
+        if (queue_frames > max_queue_frames) max_queue_frames = queue_frames;
+        stats_reports++;
+        double stats_now = uptime_seconds();
+        if (stats_now - stats_started >= 5.0) {
+            fprintf(stderr,
+                    "Audio timing: %llu reports/5s; max HID send %.2f ms; max packet cadence deviation %.2f ms; capture queue %.0f-%.0f frames; skipped %.0f ms of stale audio\n",
+                    (unsigned long long)stats_reports, max_send_ms,
+                    max_cadence_error_ms, min_queue_frames, max_queue_frames,
+                    stats_dropped_frames * 1000.0 / 48000.0);
+            stats_started = stats_now;
+            max_send_ms = 0;
+            max_cadence_error_ms = 0;
+            min_queue_frames = INFINITY;
+            max_queue_frames = 0;
+            stats_reports = 0;
+            stats_dropped_frames = 0;
+        }
         next_send += 0.016;
         double now = uptime_seconds();
         if (next_send < now - 0.016) next_send = now + 0.016;
