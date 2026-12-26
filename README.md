@@ -71,9 +71,11 @@ login:
 ./agent.sh status
 ```
 
-The service watches the virtual output, starts the hidden capture tap only
-while audio is active, and retries after DS4 disconnects. Stop and remove the
-login agent with `./agent.sh off`. Its log is `~/Library/Logs/dualshock-bt.log`.
+The service watches the virtual output, starts the hidden capture tap when
+audio becomes active, and retries after DS4 disconnects. It waits for two
+continuous seconds of output inactivity before stopping, to avoid restarting
+the stream during brief game-audio pauses. Stop and remove the login agent
+with `./agent.sh off`. Its log is `~/Library/Logs/dualshock-bt.log`.
 
 The built-in speaker route (`0x02`) is mono. If headphones are plugged in,
 the controller may expose that mono route on only one ear. Use the default

@@ -424,6 +424,7 @@ static int stream_audio(uint8_t route, bool stop_when_idle) {
     double source_at = 0;
     double next_send = uptime_seconds();
     double last_use_check = next_send;
+    double idle_since = 0;
 
     printf("Waiting for BlackHole audio; DS4 target is %s. Ctrl-C stops.\n",
            route == DS4_ROUTE_HEADPHONES ? "headphones" : "speaker");
@@ -445,8 +446,12 @@ static int stream_audio(uint8_t route, bool stop_when_idle) {
         double current_time = uptime_seconds();
         if (stop_when_idle && current_time - last_use_check >= 0.25) {
             last_use_check = current_time;
-            if (!audio_device_in_use(output)) {
-                printf("Audio output idle; stopping DS4 stream.\n");
+            if (audio_device_in_use(output)) {
+                idle_since = 0;
+            } else if (!idle_since) {
+                idle_since = current_time;
+            } else if (current_time - idle_since >= 2.0) {
+                printf("Audio output idle for 2 seconds; stopping DS4 stream.\n");
                 break;
             }
         }
